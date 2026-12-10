@@ -1,0 +1,82 @@
+name: Contribution verification evidence
+on:
+  push:
+    branches: [test/resubmission-evidence]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - issue: 360
+            commit: 40147b81ad51de5f7cc1d7966d6a80e1fcab8494
+            test: build::steps::tests::healthcheck_accepts_equivalent_microsecond_intervals
+          - issue: 358
+            commit: d1546457621bcd3c0e218e0b65c54973be49041a
+            test: build::steps::tests::env_expands_all_assignments_from_the_start_of_the_instruction
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.commit }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Install terminal and CI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xterm imagemagick musl-tools uidmap passt erofs-utils jq
+      - name: Verify source and formatting
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ matrix.commit }}"
+          cargo fmt --check
+          git diff --check
+      - name: Run focused test in English terminal and capture actual output
+        timeout-minutes: 20
+        env:
+          TEST_NAME: ${{ matrix.test }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
+          export EVIDENCE="$RUNNER_TEMP/evidence"
+          cat > "$RUNNER_TEMP/test-terminal.sh" <<'SH'
+          #!/usr/bin/env bash
+          set -o pipefail
+          printf 'Commit: %s\n\n' "$(git rev-parse HEAD)"
+          printf '$ cargo test --lib %s -- --exact\n' "$TEST_NAME"
+          cargo test --lib "$TEST_NAME" -- --exact 2>&1 | tee "$EVIDENCE/test.log"
+          rc=${PIPESTATUS[0]}
+          printf '\nExit code: %s\n' "$rc"
+          echo "$rc" > "$EVIDENCE/exit-code"
+          sleep 60
+          SH
+          chmod +x "$RUNNER_TEMP/test-terminal.sh"
+          Xvfb :99 -screen 0 1500x900x24 > /tmp/xvfb.log 2>&1 &
+          export DISPLAY=:99
+          sleep 2
+          xterm -geometry 152x30+10+10 -fa 'DejaVu Sans Mono' -fs 12 -bg '#111111' -fg white -T 'Podbag regression verification' -e "$RUNNER_TEMP/test-terminal.sh" &
+          terminal=$!
+          for i in $(seq 1 1000); do
+            test -s "$EVIDENCE/exit-code" && break
+            kill -0 "$terminal" || break
+            sleep 1
+          done
+          test -s "$EVIDENCE/exit-code"
+          import -window root "$EVIDENCE/terminal.png"
+          cat "$EVIDENCE/test.log"
+          test "$(cat "$EVIDENCE/exit-code")" = 0
+          grep -F "test $TEST_NAME ... ok" "$EVIDENCE/test.log"
+          grep -F "1 passed; 0 failed" "$EVIDENCE/test.log"
+      - name: Upload terminal screenshot and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: issue-${{ matrix.issue }}-verification
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: warn
