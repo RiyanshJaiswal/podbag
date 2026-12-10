@@ -1,0 +1,79 @@
+name: Podbag PR failure investigation
+on:
+  push:
+    branches: [test/podbag-ci-recovery]
+permissions:
+  contents: read
+jobs:
+  linux:
+    name: Verify PR ${{ matrix.pr }} against submitted base
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 380
+            head: 40147b81ad51de5f7cc1d7966d6a80e1fcab8494
+          - pr: 381
+            head: d1546457621bcd3c0e218e0b65c54973be49041a
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: SteelCrab/podbag
+          ref: refs/pull/${{ matrix.pr }}/merge
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm merge parents
+        run: |
+          git log -1 --format='%H %P'
+          test "$(git rev-parse HEAD^2)" = "${{ matrix.head }}"
+          test "$(git rev-parse HEAD^1)" = "a703a823b947213c7792e7dc72443a566d14131b"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Packages and runner setup
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools uidmap passt erofs-utils jq libgtk-3-dev
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          for f in /etc/subuid /etc/subgid; do
+            grep -q "^$USER:" "$f" || echo "$USER:100000:65536" | sudo tee -a "$f"
+          done
+      - name: Installer and release tests
+        run: |
+          sh tests/install.sh
+          sh tests/release.sh
+          cargo fmt --check
+      - name: Original Linux unit and CLI checks
+        run: cargo test --lib --bins --test wsl --test upgrade
+      - name: Desktop tests against updated base
+        run: cargo test -p podbag-ui -p podbag-desktop-core -p podbag-desktop --all-features
+  macos:
+    name: Retry Intel macOS dashboards for PR 367
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: e43b23bd9dfbd33e3c7bd20efab4dcee991c48b1
+          persist-credentials: false
+      - name: Verify installer test
+        run: |
+          test "$(git rev-parse HEAD)" = "e43b23bd9dfbd33e3c7bd20efab4dcee991c48b1"
+          sh tests/install.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Original macOS unit tests
+        run: cargo test
+      - name: Install tmux
+        run: command -v tmux >/dev/null || brew install tmux
+      - name: Build CLI
+        run: cargo build --locked --bin podbag
+      - name: CLI dashboard
+        timeout-minutes: 10
+        run: python3 -u tests/e2e/cli_dashboard.py target/debug/podbag
+      - name: TUI dashboard smoke test
+        timeout-minutes: 10
+        run: python3 -u tests/e2e/tui_dashboard.py target/debug/podbag --smoke
