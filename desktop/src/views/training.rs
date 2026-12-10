@@ -896,6 +896,10 @@ fn read_module(path: &str) -> Result<(String, String), String> {
         return Err(String::new());
     }
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let text = match text.strip_prefix('\u{feff}') {
+        Some(content) => content.to_owned(),
+        None => text,
+    };
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1913,6 +1917,20 @@ pub fn toggle(ui: &mut Ui, id: Id, r: Rect, expanded: bool, tip: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_module_accepts_a_leading_utf8_bom() {
+        let module = include_str!("../../../labs/container-basics/container-basics.podbag");
+        let path =
+            std::env::temp_dir().join(format!("podbag-training-bom-{}.podbag", std::process::id()));
+        std::fs::write(&path, format!("\u{feff}{module}")).unwrap();
+        let result = read_module(path.to_str().unwrap());
+        std::fs::remove_file(&path).unwrap();
+
+        let (text, name) = result.unwrap();
+        assert_eq!(text, module);
+        assert_eq!(name, path.file_name().unwrap().to_str().unwrap());
+    }
 
     #[test]
     fn live_of_reads_the_course_module() {
