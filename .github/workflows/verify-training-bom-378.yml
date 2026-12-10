@@ -1,0 +1,53 @@
+name: Verify desktop training BOM fix
+on:
+  push:
+    branches: [verify/378-training-module-utf8-bom]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LC_ALL: C.UTF-8
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Install the screenshot dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xterm imagemagick
+      - name: Format, test and build the desktop application
+        run: |
+          cargo fmt --check
+          cargo test --locked -p podbag-desktop
+          cargo build --locked -p podbag-desktop
+      - name: Capture the passing regression test in an English terminal
+        shell: bash
+        run: |
+          cat > /tmp/podbag-training-test.sh <<'TEST'
+          #!/usr/bin/env bash
+          printf '$ cargo test --locked -p podbag-desktop --lib read_module_accepts_a_leading_utf8_bom\n\n'
+          cargo test --locked -p podbag-desktop --lib read_module_accepts_a_leading_utf8_bom 2>&1 | tee training-bom-test.txt
+          printf '%s\n' "${PIPESTATUS[0]}" > /tmp/podbag-training-test-status
+          TEST
+          xvfb-run -a -s '-screen 0 1200x430x24' bash -euc '
+            xterm -geometry 138x24+5+5 -fa Monospace -fs 10 -hold -e bash /tmp/podbag-training-test.sh &
+            for attempt in {1..60}; do
+              [[ -f /tmp/podbag-training-test-status ]] && break
+              sleep 1
+            done
+            test "$(cat /tmp/podbag-training-test-status)" = 0
+            grep -q "1 passed; 0 failed" training-bom-test.txt
+            import -window root training-bom-test.png
+          '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-training-bom-verification
+          path: |
+            training-bom-test.png
+            training-bom-test.txt
