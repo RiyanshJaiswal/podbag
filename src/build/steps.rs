@@ -757,6 +757,34 @@ mod tests {
     }
 
     #[test]
+    fn healthcheck_accepts_equivalent_microsecond_intervals() {
+        for interval in ["2000us", "2000µs", "2000μs", "2ms"] {
+            let instruction = format!("HEALTHCHECK --interval={interval} CMD true");
+            let (config, _, _, _) = run(&[&instruction], &[]);
+            assert_eq!(
+                config.healthcheck.unwrap().interval_ms,
+                Some(2),
+                "{interval}"
+            );
+        }
+
+        let dockerfile = parse(
+            "FROM scratch\nHEALTHCHECK --interval=2000xs CMD true\n",
+            "Dockerfile",
+        )
+        .unwrap();
+        let error = apply(
+            &dockerfile.stages[0].instructions[0],
+            &mut ImageConfig::default(),
+            &mut Stage::default(),
+            &mut Args::default(),
+            '\\',
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::InvalidInput);
+    }
+
+    #[test]
     fn buildkit_only_features_point_to_buildx() {
         let df = parse(
             "FROM a\nRUN --mount=type=cache,target=/c make\nCOPY --parents a /b\n",
