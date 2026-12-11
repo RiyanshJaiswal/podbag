@@ -1,0 +1,58 @@
+name: Single-line command preview regression
+on:
+  push:
+    branches: [test/340-single-line-command-preview]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 20f40174ce26b112a4548e447fc151c9b71ae12a
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools uidmap passt erofs-utils jq
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          for f in /etc/subuid /etc/subgid; do
+            grep -q "^$USER:" "$f" || echo "$USER:100000:65536" | sudo tee -a "$f"
+          done
+      - name: Reproduce original display defect
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("src/bin/podbag/container.rs")
+          s = p.read_text()
+          before = r"""args.join(" ").replace('\r', "\\r").replace('\n', "\\n")"""
+          assert before in s
+          p.write_text(s.replace(before, 'args.join(" ")', 1))
+          PY
+          set +e
+          cargo test --bin podbag command_preview > "$RUNNER_TEMP/original.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/original.log"
+          git restore src/bin/podbag/container.rs
+          test "$rc" = 101
+          grep -F 'test result: FAILED. 0 passed; 2 failed' "$RUNNER_TEMP/original.log"
+      - name: Verify regressions
+        run: cargo test --bin podbag command_preview
+      - name: Format and patch checks
+        run: |
+          cargo fmt --check
+          git diff --check HEAD^ HEAD
+      - name: Core tests
+        run: cargo test --lib --bins --test wsl --test upgrade
+      - name: Build CLI
+        run: cargo build --locked --bin podbag
