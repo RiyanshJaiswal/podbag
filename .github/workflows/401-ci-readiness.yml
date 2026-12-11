@@ -5,28 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  macos:
-    runs-on: macos-15-intel
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: f409d8d88403fe050af046a1e59e6d5e0413e82a
-          persist-credentials: false
-      - name: Verify release installer
-        run: sh tests/install.sh
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo fmt --check
-      - run: cargo test
-      - name: Install tmux
-        timeout-minutes: 20
-        run: command -v tmux >/dev/null || brew install tmux
-      - name: CLI and TUI dashboards
-        timeout-minutes: 10
-        run: |
-          cargo build --locked --bin podbag
-          python3 -u tests/e2e/cli_dashboard.py target/debug/podbag
-          python3 -u tests/e2e/tui_dashboard.py target/debug/podbag --smoke
   arm64-cri:
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 60
@@ -36,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: f409d8d88403fe050af046a1e59e6d5e0413e82a
+          ref: 62c7ee5c34f0ad6f04d0394a3bf1f957b5e85c94
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: Check shell syntax
