@@ -219,10 +219,16 @@ fn runs_from_the_form() {
     w.set(source, "x");
     w.submit();
     assert!(w.open(), "a one-character name is refused");
-    assert!(w.status().starts_with("Enter a volume name or a full host path"));
+    assert!(
+        w.status()
+            .starts_with("Enter a volume name or a full host path")
+    );
     assert_eq!(w.form().invalid, Some(source));
     assert_eq!(w.h.focused(), Some(source));
-    assert!(w.sent().is_empty(), "invalid volume never reaches the engine");
+    assert!(
+        w.sent().is_empty(),
+        "invalid volume never reaches the engine"
+    );
     for valid in ["xy", "/x"] {
         w.set(source, valid);
         assert!(w.form().read().is_ok(), "{valid}");
