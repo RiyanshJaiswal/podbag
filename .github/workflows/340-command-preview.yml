@@ -13,8 +13,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 20f40174ce26b112a4548e447fc151c9b71ae12a
-          fetch-depth: 2
+          ref: 0c75ec61ea5069301767db51851747d5130f541b
+          fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -51,7 +51,7 @@ jobs:
       - name: Format and patch checks
         run: |
           cargo fmt --check
-          git diff --check HEAD^ HEAD
+          git diff --check a347329e35de128119b9c98416668c5024273f1e HEAD
       - name: Core tests
         run: cargo test --lib --bins --test wsl --test upgrade
       - name: Build CLI
