@@ -1,0 +1,78 @@
+name: Issue 401 CI readiness verification
+on:
+  push:
+    branches: [test/401-ci-readiness-timeouts]
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: f409d8d88403fe050af046a1e59e6d5e0413e82a
+          persist-credentials: false
+      - name: Verify release installer
+        run: sh tests/install.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo fmt --check
+      - run: cargo test
+      - name: Install tmux
+        timeout-minutes: 20
+        run: command -v tmux >/dev/null || brew install tmux
+      - name: CLI and TUI dashboards
+        timeout-minutes: 10
+        run: |
+          cargo build --locked --bin podbag
+          python3 -u tests/e2e/cli_dashboard.py target/debug/podbag
+          python3 -u tests/e2e/tui_dashboard.py target/debug/podbag --smoke
+  arm64-cri:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 60
+    env:
+      PODBAG_TEST_ROOT: '1'
+      PODBAG_TEST_ROOTFS: ${{ github.workspace }}/../alpine
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: f409d8d88403fe050af046a1e59e6d5e0413e82a
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check shell syntax
+        run: sh -n dev/cri/k3s-e2e.sh
+      - name: Packages
+        run: |
+          dev/ci/setup.sh
+          dev/ci/setup-cri.sh
+      - name: Test root filesystem
+        run: dev/fetch-rootfs.sh "$PODBAG_TEST_ROOTFS"
+      - name: Build and test CRI
+        timeout-minutes: 30
+        run: cargo test --locked --test cri
+      - name: Exercise real k3s integration
+        timeout-minutes: 15
+        run: |
+          sudo dev/cri/k3s.sh start "$PWD/target/debug/podbag" /usr/local/bin/k3s
+          sudo dev/cri/k3s-e2e.sh /usr/local/bin/k3s
+          sudo dev/cri/k3s-security-e2e.sh /usr/local/bin/k3s
+      - name: A deployment stuck at one ready replica must fail the two-replica wait
+        timeout-minutes: 5
+        run: |
+          k() { sudo /usr/local/bin/k3s kubectl "$@"; }
+          k create namespace pbg-readiness-negative
+          trap 'k delete namespace pbg-readiness-negative --wait=false || true' EXIT
+          k -n pbg-readiness-negative create deployment web --image=nginx:alpine --replicas=1
+          k -n pbg-readiness-negative rollout status deploy/web --timeout=120s
+          test "$(k -n pbg-readiness-negative get deploy web -o jsonpath='{.status.readyReplicas}')" = 1
+          if k -n pbg-readiness-negative wait --for=jsonpath='{.status.readyReplicas}'=2 deploy/web --timeout=5s; then
+            echo 'Unexpected success for a single replica'
+            exit 1
+          fi
+          test "$(k -n pbg-readiness-negative get deploy web -o jsonpath='{.status.readyReplicas}')" = 1
+          echo 'One ready replica correctly timed out.'
+      - name: Logs
+        if: failure()
+        run: |
+          sudo tail -n 150 /var/log/podbag-cri.log /var/log/k3s-podbag.log 2>/dev/null || true
+          sudo /usr/local/bin/k3s kubectl get pods -A -o wide 2>/dev/null || true
