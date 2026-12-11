@@ -28,7 +28,7 @@ jobs:
           for row in '403 149693488346 48698997128 606c5a6' '404 149696442557 48699863209 0c75ec6' '405 149696392876 48699848491 5fcf39a'; do
             read -r pr job run commit <<< "$row"
             gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job" --jq '.conclusion' | grep -x success
-            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "$RUNNER_TEMP/screens/$pr.log"
+            gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "$RUNNER_TEMP/screens/$pr.log"
             python3 - "$pr" "$job" "$run" "$commit" "$RUNNER_TEMP/screens" <<'PY'
           import pathlib, re, sys
           pr, job, run, commit, root = sys.argv[1:]
