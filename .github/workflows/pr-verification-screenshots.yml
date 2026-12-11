@@ -1,0 +1,89 @@
+name: Capture passing Podbag verification screenshots
+on:
+  push:
+    branches: [evidence/pr-verification-screenshots]
+    paths: ['.github/workflows/pr-verification-screenshots.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  capture:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: evidence/pr-verification-screenshots
+      - name: Install terminal screenshot tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xterm imagemagick fonts-dejavu-core unzip
+      - name: Capture actual successful CI log output
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence "$RUNNER_TEMP/screens"
+          for row in '403 149693488346 48698997128 606c5a6' '404 149696442557 48699863209 0c75ec6' '405 149696392876 48699848491 5fcf39a'; do
+            read -r pr job run commit <<< "$row"
+            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job" --jq '.conclusion' | grep -x success
+            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "$RUNNER_TEMP/screens/$pr.log"
+            python3 - "$pr" "$job" "$run" "$commit" "$RUNNER_TEMP/screens" <<'PY'
+          import pathlib, re, sys
+          pr, job, run, commit, root = sys.argv[1:]
+          p = pathlib.Path(root)
+          raw = (p / (pr + ".log")).read_text(errors="replace")
+          lines = [re.sub(r'\x1b\[[0-9;]*m', '', s) for s in raw.splitlines()]
+          actual = []
+          for s in lines:
+              s = re.sub(r'^\d{4}-\d\d-\d\dT\S+\s+', '', s)
+              if re.search(r'^test .*(unmatched_config_quotes|command_preview|named_volume_requires_two|runs_from_the_form).* \.\.\. ok$', s):
+                  actual.append(s)
+              elif re.match(r'^test result: ok\. \d+ passed; 0 failed;', s):
+                  actual.append(s)
+          assert actual, "No real passing test output found"
+          selected = list(dict.fromkeys(actual))
+          if len(selected) > 24:
+              selected = selected[:10] + ["[Other successful test-result lines omitted]"] + selected[-13:]
+          (p / (pr + ".txt")).write_text(
+              "Podbag PR #" + pr + " | passing GitHub Actions test output\n"
+              + "Commit: " + commit + " | Job: " + job + " | Run: " + run + "\n"
+              + "Selected lines from the actual successful job log:\n\n"
+              + "\n".join(selected) + "\n")
+          PY
+            xvfb-run -a -s '-screen 0 1500x900x24' bash -c '
+              xterm -geometry 132x39+20+20 -fa "DejaVu Sans Mono" -fs 11 -bg "#111827" -fg "#f3f4f6" -e bash -c "cat \"\$1\"; read -r" _ "$1" &
+              term=$!
+              sleep 2
+              import -window root "$2"
+              kill "$term" || true
+            ' _ "$RUNNER_TEMP/screens/$pr.txt" "evidence/pr-$pr.png"
+            identify "evidence/pr-$pr.png"
+          done
+      - name: Recover earlier actual screenshot artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for row in '380 issue-360-verification' '381 issue-358-verification'; do
+            read -r pr artifact <<< "$row"
+            mkdir -p "$RUNNER_TEMP/screens/$pr"
+            gh run download 48549667018 --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "$RUNNER_TEMP/screens/$pr"
+            png=$(find "$RUNNER_TEMP/screens/$pr" -type f -iname '*.png' -print -quit)
+            test -n "$png"
+            cp "$png" "evidence/pr-$pr.png"
+            identify "evidence/pr-$pr.png"
+          done
+      - name: Publish evidence only on the fork evidence branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add evidence/pr-380.png evidence/pr-381.png evidence/pr-403.png evidence/pr-404.png evidence/pr-405.png
+          git commit -m "docs: retain actual passing test screenshots for PR reviews"
+          git push origin HEAD:evidence/pr-verification-screenshots
+      - uses: actions/upload-artifact@v7
+        with:
+          name: podbag-pr-screenshots
+          path: evidence/pr-*.png
