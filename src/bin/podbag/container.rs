@@ -369,7 +369,6 @@ pub(crate) fn print_table<const N: usize>(header: &[&str; N], rows: &[[String; N
     crate::table::print_table(header, rows, "   ");
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::command;
