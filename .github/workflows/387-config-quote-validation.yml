@@ -1,0 +1,56 @@
+name: Config quote validation regression
+on:
+  push:
+    branches: [test/387-config-quote-validation]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 606c5a65e1b578f03610a583d955f83a7a28ed3b
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools uidmap passt erofs-utils jq
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          for f in /etc/subuid /etc/subgid; do
+            grep -q "^$USER:" "$f" || echo "$USER:100000:65536" | sudo tee -a "$f"
+          done
+      - name: Negative control with original parser
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("src/config.rs")
+          s = p.read_text()
+          a = s.index("        let value = value.trim();", s.index("pub fn parse(text:"))
+          b = s.index("        match key.trim()", a)
+          p.write_text(s[:a] + "        let value = value.trim().trim_matches('\"');\n" + s[b:])
+          PY
+          set +e
+          cargo test --lib unmatched_config_quotes_are_rejected_without_saving > "$RUNNER_TEMP/original.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/original.log"
+          git restore src/config.rs
+          test "$rc" = 101
+          grep -F 'test result: FAILED. 0 passed; 1 failed' "$RUNNER_TEMP/original.log"
+      - name: Regression and config tests
+        run: cargo test --lib config::tests
+      - name: Format and patch checks
+        run: |
+          cargo fmt --check
+          git diff --check HEAD^ HEAD
+      - name: Core tests
+        run: cargo test --lib --bins --test wsl --test upgrade
