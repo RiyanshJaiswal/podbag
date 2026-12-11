@@ -11,8 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 2ad3cdaf754128f2689d1d38494406391b5a9a40
-          fetch-depth: 2
+          ref: 5fcf39a9ed8302419d550d24042b872ae8d84a3e
+          fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -46,7 +46,7 @@ jobs:
       - name: Reproduce Desktop regression with original form validator
         shell: bash
         run: |
-          git show HEAD^:desktop/src/views/run.rs > desktop/src/views/run.rs
+          git show a347329e35de128119b9c98416668c5024273f1e:desktop/src/views/run.rs > desktop/src/views/run.rs
           set +e
           cargo test -p podbag-desktop --all-features --test run runs_from_the_form > "$RUNNER_TEMP/desktop-original.log" 2>&1
           rc=$?
@@ -58,7 +58,7 @@ jobs:
       - name: Check formatting and patch
         run: |
           cargo fmt --check
-          git diff --check HEAD^ HEAD
+          git diff --check a347329e35de128119b9c98416668c5024273f1e HEAD
       - name: Core tests
         env:
           CARGO_PROFILE_TEST_DEBUG: '0'
