@@ -762,26 +762,33 @@ mod tests {
             let instruction = format!("HEALTHCHECK --interval={interval} CMD true");
             let (config, _, _, _) = run(&[&instruction], &[]);
             assert_eq!(
-                config.healthcheck.unwrap().interval_ms,
+                config.healthcheck.and_then(|h| h.interval_ms),
                 Some(2),
                 "{interval}"
             );
         }
 
-        let dockerfile = parse(
+        let dockerfile = match parse(
             "FROM scratch\nHEALTHCHECK --interval=2000xs CMD true\n",
             "Dockerfile",
-        )
-        .unwrap();
-        let error = apply(
+        ) {
+            Ok(dockerfile) => dockerfile,
+            Err(error) => panic!("failed to parse Dockerfile with interval 2000xs: {error}"),
+        };
+        match apply(
             &dockerfile.stages[0].instructions[0],
             &mut ImageConfig::default(),
             &mut Stage::default(),
             &mut Args::default(),
             '\\',
-        )
-        .unwrap_err();
-        assert_eq!(error.kind, ErrorKind::InvalidInput);
+        ) {
+            Ok(_) => panic!("unexpectedly accepted healthcheck interval 2000xs"),
+            Err(error) => assert_eq!(
+                error.kind,
+                ErrorKind::InvalidInput,
+                "interval 2000xs: {error}"
+            ),
+        }
     }
 
     #[test]
